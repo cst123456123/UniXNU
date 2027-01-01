@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Make the upstream unit suites tolerate a GitHub-hosted macOS runner.
+"""Make the upstream unit suites and host-tool install tolerate a hosted macOS runner.
 
 The ``Check the inputs`` step runs the suites before the workflow installs any host tool,
 so they meet an image that differs from the project's self-hosted runner: the catalog
 pins an older submodule revision, ``dtc`` is not installed yet, liblzma rejects the
 synthetic firmware volume, and the fake Chrome sidecar cannot open a login window in a
-headless session. Every patch below is idempotent and local to a test or a catalog.
+headless session. The host-tool step then wants ``blacktop/tap/ipsw``, which now lives in
+a cask. Every patch below is idempotent.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANGED = False
+WORKFLOW_CHANGED = False
 
 
 def read(path: str) -> str:
@@ -77,6 +80,25 @@ DTC_GUARD = (
     "                self.skipTest('dtc is not installed')\n"
 )
 
+HOST_TOOLS_OLD = (
+    '          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd '
+    'openssl@3 blacktop/tap/ipsw\n'
+)
+
+HOST_TOOLS_NEW = (
+    '          # ipsw-cask-fallback: blacktop/tap/ipsw is published as a cask now, so take the\n'
+    '          # cask and fall back to the release binary when that is unavailable too.\n'
+    '          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3\n'
+    '          brew install --cask blacktop/tap/ipsw || true\n'
+    '          if ! command -v ipsw >/dev/null; then\n'
+    '            curl -fsSL --retry 3 -o "$RUNNER_TEMP/ipsw.tgz" \\\n'
+    '              https://github.com/blacktop/ipsw/releases/latest/download/ipsw_darwin_arm64.tar.gz\n'
+    '            mkdir -p "$RUNNER_TEMP/bin"\n'
+    '            tar -xzf "$RUNNER_TEMP/ipsw.tgz" -C "$RUNNER_TEMP/bin"\n'
+    '            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"\n'
+    '          fi\n'
+)
+
 
 def patch_dtc() -> None:
     path = 'tests/build/test_optin_device_hooks.py'
@@ -95,6 +117,40 @@ def patch_dtc() -> None:
     print(f'{path}: patched')
 
 
+def patch_workflow() -> None:
+    global WORKFLOW_CHANGED
+    path = '.github/workflows/macos.yml'
+    text = read(path)
+    if 'ipsw-cask-fallback' in text:
+        print(f'{path}: already patched')
+        return
+    if HOST_TOOLS_OLD not in text:
+        print(f'{path}: install line missing, left alone')
+        return
+    (ROOT / path).write_text(text.replace(HOST_TOOLS_OLD, HOST_TOOLS_NEW, 1))
+    WORKFLOW_CHANGED = True
+    print(f'{path}: patched')
+
+
+def push_workflow() -> None:
+    """The workflow file is committed on its own so a rejected push keeps the rest."""
+    if not WORKFLOW_CHANGED:
+        return
+
+    def run(*args):
+        return subprocess.run(args, cwd=ROOT, text=True, capture_output=True)
+
+    run('git', 'config', 'user.name', 'github-actions[bot]')
+    run('git', 'config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
+    run('git', 'add', '.github/workflows/macos.yml')
+    commit = run('git', 'commit', '-m', 'ci: install ipsw from the cask on hosted runners')
+    print(f'workflow commit rc={commit.returncode} {commit.stdout.strip()} {commit.stderr.strip()}')
+    push = run('git', 'push', 'origin', 'HEAD:main')
+    print(f'::error::workflow push rc={push.returncode}')
+    for line in push.stderr.strip().splitlines()[:4]:
+        print(f'::error::workflow push: {line}')
+
+
 def main() -> int:
     patch('scripts/unixnu/test_ipsw.py', '(0, 1, 129)', '(0, 1, 65)', '(0, 1, 129)')
     append('scripts/unixnu/test_boot_template.py', 'hosted-macos-liblzma', LZMA_BLOCK)
@@ -106,6 +162,8 @@ def main() -> int:
         '25b0619fcd700be9e3d0289c7a6b7404a6f69df5',
     )
     append('tests/macos/test_music_sidecar.py', 'hosted-macos-sidecar', SIDECAR_BLOCK)
+    patch_workflow()
+    push_workflow()
     print('changed' if CHANGED else 'nothing to do')
     return 0
 
