@@ -1,0 +1,61 @@
+name: macos build retry loop
+
+# GitHub-hosted macOS arm64 runners are contended: a dispatch can die with "The job was
+# not acquired by Runner of type hosted even after multiple attempts". Keep dispatching
+# until a run actually starts (or until one already succeeded), then stop. The scheduled
+# variant never fired on this fork, so the loop lives inside a job instead.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: macos-retry-loop
+  cancel-in-progress: true
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Dispatch until a build run starts
+        run: |
+          set -u
+          deadline=$(( $(date +%s) + 330 * 60 ))
+          attempt=0
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            if ! gh run list --repo "$REPO" --workflow macos.yml --limit 10 \
+                 --json status,conclusion,createdAt > runs.json; then
+              echo "::warning::cannot list runs yet"
+              sleep 60
+              continue
+            fi
+            if [ "$(jq '[.[] | select(.conclusion == "success")] | length' runs.json)" != '0' ]; then
+              echo "::notice::a macOS build has already succeeded"
+              exit 0
+            fi
+            if [ "$(jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length' runs.json)" != '0' ]; then
+              echo "::notice::attempt $attempt: a build run is active, waiting"
+              sleep 180
+              continue
+            fi
+            echo "::notice::attempt $attempt: dispatching the macOS build"
+            gh workflow run macos.yml --repo "$REPO" --ref main \
+              -f device_repository=UniXNU/UniXNU-sheng \
+              -f device_ref=main \
+              -f defconfig=sheng_macos_defconfig \
+              -f steps=kernel \
+              -f xcode=26.6 \
+              -f os=macos-27 2> dispatch.err || head -n 4 dispatch.err
+            sleep 300
+          done
+          echo "::error::gave up after $attempt attempts"
