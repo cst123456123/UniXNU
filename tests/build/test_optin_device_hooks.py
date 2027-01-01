@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -254,6 +255,10 @@ class OptInDeviceHooksTests(unittest.TestCase):
                 '    cpu@0 { device_type = "cpu"; compatible = "arm,armv8"; reg = <0x0>; }; };\n'
                 '};\n'
             )
+            # dtc-missing-guard: the hosted macOS image installs device-tree-compiler
+            # only after this suite runs, so skip when the binary is absent.
+            if shutil.which('dtc') is None:
+                self.skipTest('dtc is not installed')
             subprocess.run(['dtc', '-I', 'dts', '-O', 'dtb', '-o', str(dtb), str(dts)], check=True)
             base_cfg = {'adt': {'product': {'string': {'model': 'J120AP'}}, 'buttons': {'u32': {'home-button-type': 2}}}}
             with mock.patch('os.urandom', return_value=b'\x42' * 256):
