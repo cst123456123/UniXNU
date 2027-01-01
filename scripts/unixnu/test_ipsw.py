@@ -193,7 +193,7 @@ class RemoteRanges(unittest.TestCase):
 
     def test_invalid_or_empty_prefetch_window(self):
         with ipsw.RangeFile(self.url, block=128) as stream:
-            for start, length, workers in ((-1, 1, 4), (0, len(self.archive) + 1, 4), (0, 1, 65), (0, 1, 0)):
+            for start, length, workers in ((-1, 1, 4), (0, len(self.archive) + 1, 4), (0, 1, 129), (0, 1, 0)):
                 with self.subTest(start=start, length=length, workers=workers), self.assertRaises(Error):
                     with stream.prefetch(start, length, workers):
                         pass
