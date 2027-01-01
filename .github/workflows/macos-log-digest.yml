@@ -39,12 +39,19 @@ jobs:
             --jq '.jobs[] | .steps[] | select(.conclusion == "failure") | .name' 2>/dev/null | head -n 1)
           echo "::notice::failing step: ${STEP:-unknown}"
           gh run view "$RUN_ID" --repo "$repo" --log > failed.log 2>&1 || echo '::warning::cannot read the job log'
-          wc -l < failed.log || true
-          awk -v s="${STEP}" -F '\t' 'NF >= 4 && $2 == s {print $4}' failed.log \
-            | grep -avE '^[[:space:]]*$' \
-            | sed -e 's/\x1b\[[0-9;]*m//g' \
-            | tail -n 25 \
-            | while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-              done
+          echo "::notice::log bytes: $(wc -c < failed.log 2>/dev/null) lines: $(wc -l < failed.log 2>/dev/null)"
+          echo "::notice::step hits: $(grep -ac -- "${STEP:-Check the inputs}" failed.log 2>/dev/null)"
+          HITS="$(grep -an -- "${STEP:-Check the inputs}" failed.log 2>/dev/null | tail -n 25 | cut -d: -f1 | head -n 1)"
+          if [ -n "$HITS" ]; then
+            tail -n +"$HITS" failed.log | head -n 25 \
+              | sed -e 's/\x1b\[[0-9;]*m//g' \
+              | while IFS= read -r line; do
+                  echo "::error::$(printf '%s' "$line" | cut -c1-400)"
+                done
+          else
+            grep -avE '^[[:space:]]*$' failed.log | sed -e 's/\x1b\[[0-9;]*m//g' | tail -n 25 \
+              | while IFS= read -r line; do
+                  echo "::error::$(printf '%s' "$line" | cut -c1-400)"
+                done
+          fi
           exit 0
