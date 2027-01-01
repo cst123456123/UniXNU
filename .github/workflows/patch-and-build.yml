@@ -2,10 +2,10 @@ name: patch and build
 
 # Upstream's "Check the inputs" step runs the unit suites before the workflow installs any
 # host tool, and those suites assume the project's self-hosted macOS image. On a fork the
-# hosted image stops the build on tests that have nothing to do with it. The patches live
-# in scripts/ci/patch_hosted_macos.py; this workflow applies them, pushes them to main and
-# then dispatches the macOS build. The patch stays away from the workflow files because the
-# runner token cannot push those.
+# hosted image stops the build on tests that have nothing to do with it, so the patches in
+# scripts/ci/patch_hosted_macos.py are pushed first, then the trimmed hosted kernel build
+# runs. The patch stays away from the upstream workflow files because the runner token
+# cannot push those.
 
 on:
   push:
@@ -45,15 +45,14 @@ jobs:
             echo "::error::push_rc=$?"
             head -n 4 push.err | while IFS= read -r line; do echo "::error::push: $line"; done
           fi
-      - name: Dispatch the macOS build
+      - name: Dispatch the hosted kernel build
         run: |
           set +e
           sleep 20
-          gh workflow run macos.yml --repo "${{ github.repository }}" --ref main \
+          gh workflow run macos-hosted.yml --repo "${{ github.repository }}" --ref main \
             -f device_repository=UniXNU/UniXNU-sheng \
             -f device_ref=main \
             -f defconfig=sheng_macos_defconfig \
-            -f steps=kernel \
             -f xcode=26.6 \
             -f os=macos-27 2> dispatch.err
           echo "::notice::dispatch_rc=$?"
