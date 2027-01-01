@@ -2,8 +2,7 @@ name: macos build retry loop
 
 # GitHub-hosted macOS arm64 runners are contended: a dispatch can die with "The job was
 # not acquired by Runner of type hosted even after multiple attempts". Keep dispatching
-# until a run actually starts (or until one already succeeded), then stop. The scheduled
-# variant never fired on this fork, so the loop lives inside a job instead.
+# the hosted kernel build until a run actually starts (or until one already succeeded).
 
 on:
   push:
@@ -33,14 +32,14 @@ jobs:
           attempt=0
           while [ "$(date +%s)" -lt "$deadline" ]; do
             attempt=$((attempt + 1))
-            if ! gh run list --repo "$REPO" --workflow macos.yml --limit 10 \
+            if ! gh run list --repo "$REPO" --workflow macos-hosted.yml --limit 10 \
                  --json status,conclusion,createdAt > runs.json; then
               echo "::warning::cannot list runs yet"
               sleep 60
               continue
             fi
             if [ "$(jq '[.[] | select(.conclusion == "success")] | length' runs.json)" != '0' ]; then
-              echo "::notice::a macOS build has already succeeded"
+              echo "::notice::a hosted kernel build has already succeeded"
               exit 0
             fi
             if [ "$(jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length' runs.json)" != '0' ]; then
@@ -48,12 +47,11 @@ jobs:
               sleep 180
               continue
             fi
-            echo "::notice::attempt $attempt: dispatching the macOS build"
-            gh workflow run macos.yml --repo "$REPO" --ref main \
+            echo "::notice::attempt $attempt: dispatching the hosted kernel build"
+            gh workflow run macos-hosted.yml --repo "$REPO" --ref main \
               -f device_repository=UniXNU/UniXNU-sheng \
               -f device_ref=main \
               -f defconfig=sheng_macos_defconfig \
-              -f steps=kernel \
               -f xcode=26.6 \
               -f os=macos-27 2> dispatch.err || head -n 4 dispatch.err
             sleep 300
