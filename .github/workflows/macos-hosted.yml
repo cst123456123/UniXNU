@@ -1,9 +1,9 @@
 name: macOS hosted kernel
 
-# A trimmed copy of macos.yml for GitHub-hosted macos-26. The unit suites and the toolchain
-audit in macos.yml assume the project's self-hosted image (preinstalled dtc, the upstream
-liblzma, a formula called blacktop/tap/ipsw that now lives in a cask), so this workflow
-skips them and only runs the cells a kernel build needs.
+# A trimmed copy of macos.yml for GitHub-hosted macos-26.
+# The unit suites and the toolchain audit in macos.yml assume the project's self-hosted
+# image (preinstalled dtc, the upstream liblzma, a formula called blacktop/tap/ipsw that now
+# lives in a cask), so this workflow skips them and only runs the cells a kernel build needs.
 
 on:
   workflow_dispatch:
@@ -85,7 +85,7 @@ jobs:
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
           fi
-          # blacktop/tap/ipsw moved from formula to cask; keep a release fallback.
+          # blacktop/tap/ipsw moved from a formula to a cask; keep a release fallback.
           brew install --cask blacktop/tap/ipsw || true
           if ! command -v ipsw >/dev/null; then
             curl -fsSL --retry 3 -o "$RUNNER_TEMP/ipsw.tgz" \
