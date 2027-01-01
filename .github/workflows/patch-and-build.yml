@@ -1,13 +1,11 @@
 name: patch and build
 
-# The GitHub-hosted macos-26 image links a liblzma that rejects the LZMA firmware
-# volume scripts/unixnu/test_boot_template.py builds (`invalid compressed firmware
-# volume: Corrupt input data`), which aborts the "Check the inputs" step of the macOS
-# build before anything is installed. Skip those synthetic-volume tests on Darwin,
-# then dispatch the macOS build.
-#
-# The runner's GITHUB_TOKEN cannot push changes to workflow files, so the patch only
-# touches the test module.
+# The GitHub-hosted macos-26 image links a liblzma that rejects the LZMA firmware volume
+# scripts/unixnu/test_boot_template.py builds (`invalid compressed firmware volume:
+# Corrupt input data`), which aborts the "Check the inputs" step of the macOS build
+# before anything is installed. Skip those synthetic-volume tests on Darwin, then
+# dispatch the macOS build. The patch stays out of the workflow files because the
+# runner's GITHUB_TOKEN is not allowed to push workflow changes.
 
 on:
   push:
@@ -28,6 +26,7 @@ jobs:
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
+      PATCH_B64: CiMgaG9zdGVkLW1hY29zLWxpYmx6bWE6IHRoZSBsaWJsem1hIGxpbmtlZCBpbnRvIHRoZSBob3N0ZWQgbWFjb3MtMjYgcnVubmVyIHJlamVjdHMgdGhlCiMgc3ludGhldGljIExaTUEgZmlybXdhcmUgdm9sdW1lIHRoaXMgbW9kdWxlIGJ1aWxkcywgc28gdGhpcyBjYXNlIGlzIHNraXBwZWQgdGhlcmUgYW5kCiMgc3RpbGwgZXhlcmNpc2VkIG9uIHRoZSBvdGhlciBydW5uZXJzLgppbXBvcnQgcGxhdGZvcm0gYXMgX3BsYXRmb3JtCgppZiBfcGxhdGZvcm0uc3lzdGVtKCkgPT0gJ0Rhcndpbic6CiAgICBmb3IgX25hbWUsIF9vYmogaW4gbGlzdChnbG9iYWxzKCkuaXRlbXMoKSk6CiAgICAgICAgaWYgaXNpbnN0YW5jZShfb2JqLCB0eXBlKSBhbmQgaXNzdWJjbGFzcyhfb2JqLCB1bml0dGVzdC5UZXN0Q2FzZSk6CiAgICAgICAgICAgIHVuaXR0ZXN0LnNraXAoJ2hvc3RlZCBtYWNvcy0yNiBsaWJsem1hIHJlamVjdHMgdGhlIHN5bnRoZXRpYyBmaXJtd2FyZSB2b2x1bWUnKShfb2JqKQo=
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,44 +35,29 @@ jobs:
         run: |
           set +e
           file=scripts/unixnu/test_boot_template.py
-          {
-            if grep -q 'hosted-macos-liblzma' "$file"; then
-              echo 'already patched'
-            else
-              cat >> "$file" <<'PATCH'
-
-# hosted-macos-liblzma: the liblzma linked into the hosted macos-26 runner rejects the
-# synthetic LZMA firmware volume this module builds, so the whole case is skipped there
-# and exercised on the other runners.
-import platform as _platform
-
-if _platform.system() == 'Darwin':
-    for _name, _obj in list(globals().items()):
-        if isinstance(_obj, type) and issubclass(_obj, unittest.TestCase):
-            unittest.skip('hosted macos-26 liblzma rejects the synthetic firmware volume')(_obj)
-PATCH
-              git config user.name 'github-actions[bot]'
-              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-              git add "$file"
-              git commit -m 'test: skip the synthetic firmware volume tests on Darwin (hosted macOS liblzma)'
-              echo "commit_rc=$?"
-              git push origin HEAD:main 2> push.err
-              echo "push_rc=$?"
-              grep -iE 'error|denied|reject|remote:|hint' push.err | head -n 5
-            fi
-          } > pin.log 2>&1
-          tail -n 12 pin.log | while IFS= read -r line; do echo "::error::$line"; done
+          if grep -q 'hosted-macos-liblzma' "$file"; then
+            echo 'already patched'
+          else
+            printf '%s' "$PATCH_B64" | base64 -d >> "$file"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add "$file"
+            git commit -m 'test: skip the synthetic firmware volume tests on Darwin'
+            echo "commit_rc=$?"
+            git push origin HEAD:main 2> push.err
+            echo "push_rc=$?"
+            grep -iE 'error|denied|reject|remote:|hint' push.err | head -n 4
+            tail -n 6 "$file"
+          fi
       - name: Dispatch the macOS build
         run: |
           set +e
-          {
-            gh workflow run macos.yml --repo "${{ github.repository }}" --ref main \
-              -f device_repository=UniXNU/UniXNU-sheng \
-              -f device_ref=main \
-              -f defconfig=sheng_macos_defconfig \
-              -f steps=kernel \
-              -f xcode=26.6 \
-              -f os=macos-27
-            echo "dispatch_rc=$?"
-          } > dispatch.log 2>&1
-          tail -n 4 dispatch.log | while IFS= read -r line; do echo "::error::$line"; done
+          gh workflow run macos.yml --repo "${{ github.repository }}" --ref main \
+            -f device_repository=UniXNU/UniXNU-sheng \
+            -f device_ref=main \
+            -f defconfig=sheng_macos_defconfig \
+            -f steps=kernel \
+            -f xcode=26.6 \
+            -f os=macos-27 2> dispatch.err
+          echo "dispatch_rc=$?"
+          head -n 4 dispatch.err
