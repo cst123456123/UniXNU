@@ -1,13 +1,13 @@
 name: auto-retry macOS build
 
-# GitHub-hosted macOS arm64 runners are heavily contended. The macOS build
-# workflow only accepts workflow_dispatch, and this fork has no way to trigger
-# it from outside, so this scheduled job re-dispatches it until one run starts
-# and finishes on a runner.
+# GitHub-hosted macOS arm64 runners are heavily contended, so this workflow
+# re-dispatches the macOS build until one run gets a runner.
+#
+# PAUSED: the schedule is disabled while run #3's failure is diagnosed. Enable it
+# again by restoring the `schedule` trigger once a dispatch is known to reach the
+# build steps.
 
 on:
-  schedule:
-    - cron: '13,43 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -46,18 +46,6 @@ jobs:
             const done = runs.find(r => r.conclusion === 'success');
             if (done) {
               core.info(`a macOS build already succeeded, stopping: ${done.html_url}`);
-              return;
-            }
-
-            if (runs.length >= 24) {
-              core.setFailed(`gave up after ${runs.length} attempts; the hosted runner pool never freed up`);
-              return;
-            }
-
-            const sixHoursAgo = Date.now() - 6 * 60 * 60 * 1000;
-            const recent = runs.filter(r => new Date(r.created_at).getTime() >= sixHoursAgo).length;
-            if (recent >= 8) {
-              core.info(`${recent} attempts in the last 6 hours; waiting a bit before retrying`);
               return;
             }
 
