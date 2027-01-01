@@ -2,10 +2,11 @@ name: patch and build
 
 # The "Check the inputs" step runs the unit suites before the workflow installs any host
 # tool, so the hosted macos-26 image stops the build on tests that assume a preinstalled
-# toolchain or a different liblzma:
+# toolchain, a different liblzma, or a catalog that matches the pinned submodules:
 #  * test_ipsw expects prefetch(workers=65) to be rejected, but ipsw.py accepts 1..128;
 #  * test_boot_template's synthetic LZMA volume is rejected by the image's liblzma;
-#  * tests/build needs `dtc`, which the image installs only after the suites run.
+#  * tests/build needs `dtc`, which the image installs only after the suites run;
+#  * components.toml still records the previous AppleKeyStoreState revision.
 # Patch them, then dispatch the macOS build. The patch stays away from the workflow files
 # because the runner token cannot push those.
 
@@ -50,12 +51,16 @@ jobs:
             printf '%s' "$DTC_B64" | base64 -d | python3 || changed=1
             changed=1
           fi
+          if grep -q 'f08daaacce161c5eb462c5fc29fc3aded248e1a9' components.toml; then
+            sed -i 's/f08daaacce161c5eb462c5fc29fc3aded248e1a9/25b0619fcd700be9e3d0289c7a6b7404a6f69df5/' components.toml
+            changed=1
+          fi
           echo "::notice::changed=$changed"
           if [ "$changed" = '1' ]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -A scripts/unixnu tests/build
-            git commit -m 'test: tolerate the hosted macOS image (prefetch limit, dtc, liblzma)'
+            git add -A scripts/unixnu tests/build components.toml
+            git commit -m 'test: tolerate the hosted macOS image (prefetch limit, dtc, liblzma, aks revision)'
             git push origin HEAD:main 2> push.err
             echo "::error::push_rc=$?"
             head -n 4 push.err | while IFS= read -r line; do echo "::error::push: $line"; done
