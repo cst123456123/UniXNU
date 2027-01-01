@@ -26,6 +26,7 @@ jobs:
         run: |
           set -uo pipefail
           repo="${{ github.repository }}"
+          say() { echo "::$1::$(printf '%s' "$2" | sed -e 's/\x1b\[[0-9;]*m//g' | cut -c1-400)"; }
           RUN_ID=$(gh run list --repo "$repo" --limit 40 \
             --json databaseId,conclusion,createdAt,workflowName \
             --jq '[.[] | select(.conclusion == "failure") | select(.workflowName != "macOS build log digest")] | sort_by(.createdAt) | last | .databaseId' 2>/dev/null || true)
@@ -39,19 +40,12 @@ jobs:
             --jq '.jobs[] | .steps[] | select(.conclusion == "failure") | .name' 2>/dev/null | head -n 1)
           echo "::notice::failing step: ${STEP:-unknown}"
           gh run view "$RUN_ID" --repo "$repo" --log > failed.log 2>&1 || echo '::warning::cannot read the job log'
-          echo "::notice::log bytes: $(wc -c < failed.log 2>/dev/null) lines: $(wc -l < failed.log 2>/dev/null)"
-          echo "::notice::step hits: $(grep -ac -- "${STEP:-Check the inputs}" failed.log 2>/dev/null)"
-          HITS="$(grep -an -- "${STEP:-Check the inputs}" failed.log 2>/dev/null | tail -n 25 | cut -d: -f1 | head -n 1)"
-          if [ -n "$HITS" ]; then
-            tail -n +"$HITS" failed.log | head -n 25 \
-              | sed -e 's/\x1b\[[0-9;]*m//g' \
-              | while IFS= read -r line; do
-                  echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-                done
-          else
-            grep -avE '^[[:space:]]*$' failed.log | sed -e 's/\x1b\[[0-9;]*m//g' | tail -n 25 \
-              | while IFS= read -r line; do
-                  echo "::error::$(printf '%s' "$line" | cut -c1-400)"
-                done
-          fi
+          STEPNAME="${STEP:-Check the inputs}"
+          grep -a -- "$STEPNAME" failed.log > step.log 2>/dev/null || true
+          echo "::notice::step lines: $(wc -l < step.log 2>/dev/null)"
+          grep -aE '^(ERROR|FAIL): |^[A-Za-z_.]*(Error|Exception): ' step.log 2>/dev/null \
+            | tail -n 4 | while IFS= read -r line; do say error "$line"; done
+          grep -aE 'AssertionError|TimeoutExpired|Error: ' step.log 2>/dev/null \
+            | tail -n 2 | while IFS= read -r line; do say error "$line"; done
+          tail -n 4 step.log 2>/dev/null | while IFS= read -r line; do say error "$line"; done
           exit 0
