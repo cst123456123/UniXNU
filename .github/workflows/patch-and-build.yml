@@ -1,12 +1,5 @@
 name: patch and build
 
-# The GitHub-hosted macos-26 image links a liblzma that rejects the LZMA firmware volume
-# scripts/unixnu/test_boot_template.py builds (`invalid compressed firmware volume:
-# Corrupt input data`), which aborts the "Check the inputs" step of the macOS build
-# before anything is installed. Skip those synthetic-volume tests on Darwin, then
-# dispatch the macOS build. The patch stays out of the workflow files because the
-# runner's GITHUB_TOKEN is not allowed to push workflow changes.
-
 on:
   push:
     branches: [main]
@@ -36,18 +29,17 @@ jobs:
           set +e
           file=scripts/unixnu/test_boot_template.py
           if grep -q 'hosted-macos-liblzma' "$file"; then
-            echo 'already patched'
+            echo '::notice::already patched'
           else
             printf '%s' "$PATCH_B64" | base64 -d >> "$file"
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add "$file"
             git commit -m 'test: skip the synthetic firmware volume tests on Darwin'
-            echo "commit_rc=$?"
+            echo "::error::commit_rc=$?"
             git push origin HEAD:main 2> push.err
-            echo "push_rc=$?"
-            grep -iE 'error|denied|reject|remote:|hint' push.err | head -n 4
-            tail -n 6 "$file"
+            echo "::error::push_rc=$?"
+            head -n 6 push.err | while IFS= read -r line; do echo "::error::push: $line"; done
           fi
       - name: Dispatch the macOS build
         run: |
@@ -59,5 +51,5 @@ jobs:
             -f steps=kernel \
             -f xcode=26.6 \
             -f os=macos-27 2> dispatch.err
-          echo "dispatch_rc=$?"
-          head -n 4 dispatch.err
+          echo "::notice::dispatch_rc=$?"
+          head -n 4 dispatch.err | while IFS= read -r line; do echo "::error::dispatch: $line"; done
