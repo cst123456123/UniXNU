@@ -34,14 +34,16 @@ jobs:
             exit 0
           fi
           gh run view "$RUN_ID" --repo "$repo" --json workflowName,createdAt \
-            --jq '"::notice::" + .workflowName + " " + (.createdAt|tostring)' || true
+            --jq '"::notice::run " + .workflowName + " " + (.createdAt|tostring)' || true
           gh run view "$RUN_ID" --repo "$repo" --json jobs \
-            --jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure") | "::notice::job \($job) failed at step: \(.name)"' || true
-          gh run view "$RUN_ID" --repo "$repo" --log-failed > failed.log 2>&1 || true
-          wc -l failed.log
-          grep -avE '^\s*$' failed.log \
+            --jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure") | "::notice::job \($job) failed at step: \(.name)"' \
+            || echo '::warning::cannot read the job steps'
+          gh run view "$RUN_ID" --repo "$repo" --log > failed.log 2>&1 || echo '::warning::cannot read the job log'
+          wc -l < failed.log || true
+          grep -avE '^[[:space:]]*$' failed.log \
             | sed -e 's/\x1b\[[0-9;]*m//g' \
-            | tail -n 12 \
+            | tail -n 25 \
             | while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-300)"
+                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
               done
+          exit 0
