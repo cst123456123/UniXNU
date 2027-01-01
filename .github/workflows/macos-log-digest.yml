@@ -37,9 +37,9 @@ jobs:
             --jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure") | "::notice::job \($job) failed at step: \(.name)"' || true
           gh run view "$RUN_ID" --repo "$repo" --log-failed > failed.log 2>&1 || true
           wc -l failed.log
-          grep -aE 'FAIL: |ERROR: |AssertionError|Traceback|##\[error\]|RobotFramework|Error:' failed.log \
+          grep -avE '^\s*$' failed.log \
             | sed -e 's/\x1b\[[0-9;]*m//g' \
-            | tail -n 14 \
+            | tail -n 12 \
             | while IFS= read -r line; do
                 echo "::error::$(printf '%s' "$line" | cut -c1-300)"
               done
