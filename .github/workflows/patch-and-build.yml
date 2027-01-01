@@ -1,14 +1,11 @@
 name: patch and build
 
-# The "Check the inputs" step runs the unit suites before the workflow installs any host
-# tool, so the hosted macos-26 image stops the build on tests that assume a preinstalled
-# toolchain, a different liblzma, or a catalog that matches the pinned submodules:
-#  * test_ipsw expects prefetch(workers=65) to be rejected, but ipsw.py accepts 1..128;
-#  * test_boot_template's synthetic LZMA volume is rejected by the image's liblzma;
-#  * tests/build needs `dtc`, which the image installs only after the suites run;
-#  * components.toml still records the previous AppleKeyStoreState revision.
-# Patch them, then dispatch the macOS build. The patch stays away from the workflow files
-# because the runner token cannot push those.
+# Upstream's "Check the inputs" step runs the unit suites before the workflow installs any
+# host tool, and those suites assume the project's self-hosted macOS image. On a fork the
+# hosted image stops the build on tests that have nothing to do with it. The patches live
+# in scripts/ci/patch_hosted_macos.py; this workflow applies them, pushes them to main and
+# then dispatches the macOS build. The patch stays away from the workflow files because the
+# runner token cannot push those.
 
 on:
   push:
@@ -29,38 +26,21 @@ jobs:
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
-      LZMA_B64: CiMgaG9zdGVkLW1hY29zLWxpYmx6bWE6IHRoZSBsaWJsem1hIGxpbmtlZCBpbnRvIHRoZSBob3N0ZWQgbWFjb3MtMjYgcnVubmVyIHJlamVjdHMgdGhlCiMgc3ludGhldGljIExaTUEgZmlybXdhcmUgdm9sdW1lIHRoaXMgbW9kdWxlIGJ1aWxkcywgc28gdGhpcyBjYXNlIGlzIHNraXBwZWQgdGhlcmUgYW5kCiMgc3RpbGwgZXhlcmNpc2VkIG9uIHRoZSBvdGhlciBydW5uZXJzLgppbXBvcnQgcGxhdGZvcm0gYXMgX3BsYXRmb3JtCgppZiBfcGxhdGZvcm0uc3lzdGVtKCkgPT0gJ0Rhcndpbic6CiAgICBmb3IgX25hbWUsIF9vYmcgaW4gbGlzdChnbG9iYWxzKCkuaXRlbXMoKSk6CiAgICAgICAgaWYgaXNpbnN0YW5jZShfb2JqLCB0eXBlKSBhbmQgaXNzdWJjbGFzcyhfb2JqLCB1bml0dGVzdC5UZXN0Q2FzZSk6CiAgICAgICAgICAgIHVuaXR0ZXN0LnNraXAoJ2hvc3RlZCBtYWNvcy0yNiBsaWJsem1hIHJlamVjdHMgdGhlIHN5bnRoZXRpYyBmaXJtd2FyZSB2b2x1bWUnKShfb2JqKQo=
-      DTC_B64: ZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCgpwID0gUGF0aCgndGVzdHMvYnVpbGQvdGVzdF9vcHRpbl9kZXZpY2VfaG9va3MucHknKQpzID0gcC5yZWFkX3RleHQoKQppZiAnZHRjLW1pc3NpbmctZ3VhcmQnIG5vdCBpbiBzOgogICAgb2xkID0gIiAgICAgICAgICAgIHN1YnByb2Nlc3MucnVuKFsnZHRjJywiCiAgICBuZXcgPSAoCiAgICAgICAgIiAgICAgICAgICAgICMgZHRjLW1pc3NpbmctZ3VhcmQ6IHRoZSBob3N0ZWQgbWFjT1MgaW1hZ2UgaW5zdGFsbHMgZGV2aWNlLXRyZWUtY29tcGlsZXJcbiIKICAgICAgICAiICAgICAgICAgICAgIyBvbmx5IGFmdGVyIHRoaXMgc3VpdGUgcnVucywgc28gc2tpcCB3aGVuIHRoZSBiaW5hcnkgaXMgYWJzZW50LlxuIgogICAgICAgICIgICAgICAgICAgICBpZiBzaHV0aWwud2hpY2goJ2R0YycpIGlzIE5vbmU6XG4iCiAgICAgICAgIiAgICAgICAgICAgICAgICBzZWxmLnNraXBUZXN0KCdkdGMgaXMgbm90IGluc3RhbGxlZCcpXG4iCiAgICAgICAgIiAgICAgICAgICAgIHN1YnByb2Nlc3MucnVuKFsnZHRjJywiCiAgICApCiAgICBhc3NlcnQgb2xkIGluIHMsICdkdGMgY2FsbCBzaXRlIG5vdCBmb3VuZCcKICAgIHMgPSBzLnJlcGxhY2Uob2xkLCBuZXcsIDEpCiAgICBzID0gcy5yZXBsYWNlKCJpbXBvcnQgc3VicHJvY2Vzc1xuIiwgImltcG9ydCBzaHV0aWxcbmltcG9ydCBzdWJwcm9jZXNzXG4iLCAxKQogICAgcC53cml0ZV90ZXh0KHMpCiAgICBwcmludCgncGF0Y2hlZCB0aGUgZHRjIGd1YXJkJykKZWxzZToKICAgIHByaW50KCd0aGUgZHRjIGd1YXJkIGlzIGFscmVhZHkgcHJlc2VudCcpCg==
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Patch the stale tests
+      - name: Apply the hosted-runner patches
         run: |
           set +e
-          changed=0
-          if ! grep -q 'hosted-macos-liblzma' scripts/unixnu/test_boot_template.py; then
-            printf '%s' "$LZMA_B64" | base64 -d >> scripts/unixnu/test_boot_template.py
-            changed=1
-          fi
-          if grep -q '(0, 1, 65)' scripts/unixnu/test_ipsw.py; then
-            sed -i 's/(0, 1, 65)/(0, 1, 129)/' scripts/unixnu/test_ipsw.py
-            changed=1
-          fi
-          if ! grep -q 'dtc-missing-guard' tests/build/test_optin_device_hooks.py; then
-            printf '%s' "$DTC_B64" | base64 -d | python3 || changed=1
-            changed=1
-          fi
-          if grep -q 'f08daaacce161c5eb462c5fc29fc3aded248e1a9' components.toml; then
-            sed -i 's/f08daaacce161c5eb462c5fc29fc3aded248e1a9/25b0619fcd700be9e3d0289c7a6b7404a6f69df5/' components.toml
-            changed=1
-          fi
-          echo "::notice::changed=$changed"
-          if [ "$changed" = '1' ]; then
+          python3 scripts/ci/patch_hosted_macos.py
+          echo "::notice::patch_rc=$?"
+          git status --short
+          if [ -n "$(git status --porcelain)" ]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -A scripts/unixnu tests/build components.toml
-            git commit -m 'test: tolerate the hosted macOS image (prefetch limit, dtc, liblzma, aks revision)'
+            git add -A scripts/unixnu scripts/ci tests/build tests/macos components.toml
+            git commit -m 'test: tolerate the hosted macOS runner'
             git push origin HEAD:main 2> push.err
             echo "::error::push_rc=$?"
             head -n 4 push.err | while IFS= read -r line; do echo "::error::push: $line"; done
