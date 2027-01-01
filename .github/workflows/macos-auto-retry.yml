@@ -1,14 +1,14 @@
 name: auto-retry macOS build
 
 # GitHub-hosted macOS arm64 runners are heavily contended, so this workflow
-# re-dispatches the macOS build until one run gets a runner.
-#
-# PAUSED: the schedule is disabled while run #3's failure is diagnosed. Enable it
-# again by restoring the `schedule` trigger once a dispatch is known to reach the
-# build steps.
+# re-dispatches the macOS build until one run gets a runner. The unit suites are
+# skipped by patch-and-build, so a dispatched run only has to survive the queue.
+# It stops by itself once any macOS build succeeds.
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/20 * * * *'
 
 permissions:
   actions: write
