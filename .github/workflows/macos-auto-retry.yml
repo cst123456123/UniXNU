@@ -1,0 +1,78 @@
+name: auto-retry macOS build
+
+# GitHub-hosted macOS arm64 runners are heavily contended. The macOS build
+# workflow only accepts workflow_dispatch, and this fork has no way to trigger
+# it from outside, so this scheduled job re-dispatches it until one run starts
+# and finishes on a runner.
+
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: auto-retry-macos-build
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dispatch a fresh macOS build if one is not already running
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: 'macos.yml',
+              per_page: 50,
+            });
+            const runs = data.workflow_runs;
+
+            const active = runs.find(r => ['queued', 'in_progress'].includes(r.status));
+            if (active) {
+              core.info(`a macOS build is already ${active.status}: ${active.html_url}`);
+              return;
+            }
+
+            const done = runs.find(r => r.conclusion === 'success');
+            if (done) {
+              core.info(`a macOS build already succeeded, stopping: ${done.html_url}`);
+              return;
+            }
+
+            if (runs.length >= 24) {
+              core.setFailed(`gave up after ${runs.length} attempts; the hosted runner pool never freed up`);
+              return;
+            }
+
+            const sixHoursAgo = Date.now() - 6 * 60 * 60 * 1000;
+            const recent = runs.filter(r => new Date(r.created_at).getTime() >= sixHoursAgo).length;
+            if (recent >= 8) {
+              core.info(`${recent} attempts in the last 6 hours; waiting a bit before retrying`);
+              return;
+            }
+
+            await github.rest.actions.createWorkflowDispatch({
+              owner,
+              repo,
+              workflow_id: 'macos.yml',
+              ref: 'main',
+              inputs: {
+                device_repository: 'UniXNU/UniXNU-sheng',
+                device_ref: 'main',
+                defconfig: 'sheng_macos_defconfig',
+                steps: 'kernel',
+                xcode: '26.6',
+                os: 'macos-27',
+              },
+            });
+            core.info('dispatched a new macOS build');
