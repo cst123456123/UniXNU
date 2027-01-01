@@ -27,6 +27,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Pin the runner Python
         run: |
           set -euo pipefail
@@ -35,12 +37,14 @@ jobs:
             sed -i 's/python-version: "3\.13"/python-version: "3.12"/' "$file"
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -m 'ci: pin the hosted macOS runner to Python 3.12 (3.13 liblzma rejects the test firmware volume)' -- "$file"
-            git push
+            git add "$file"
+            git commit -m 'ci: pin the hosted macOS runner to Python 3.12 (3.13 liblzma rejects the test firmware volume)'
+            git push origin HEAD:main
             echo 'PATCHED=1' >> "$GITHUB_ENV"
           else
             echo 'the workflow is already pinned'
           fi
+          grep -n 'python-version' "$file"
       - name: Dispatch the macOS build
         run: |
           set -euo pipefail
