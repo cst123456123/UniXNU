@@ -56,6 +56,7 @@ jobs:
       - name: Dispatch the macOS build
         run: |
           set +e
+          sleep 20
           gh workflow run macos.yml --repo "${{ github.repository }}" --ref main \
             -f device_repository=UniXNU/UniXNU-sheng \
             -f device_ref=main \
