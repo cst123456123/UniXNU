@@ -2,7 +2,8 @@ name: macos build retry loop
 
 # GitHub-hosted macOS arm64 runners are contended: a dispatch can die with "The job was
 # not acquired by Runner of type hosted even after multiple attempts". Keep dispatching
-# the hosted kernel build until a run actually starts (or until one already succeeded).
+# the hosted kernel build until a run actually starts (or until one already succeeded),
+# and republish the newest failure as annotations, because job logs need a sign-in.
 
 on:
   push:
@@ -30,10 +31,11 @@ jobs:
           set -u
           deadline=$(( $(date +%s) + 330 * 60 ))
           attempt=0
+          digested=''
           while [ "$(date +%s)" -lt "$deadline" ]; do
             attempt=$((attempt + 1))
             if ! gh run list --repo "$REPO" --workflow macos-hosted.yml --limit 10 \
-                 --json status,conclusion,createdAt > runs.json; then
+                 --json databaseId,status,conclusion,createdAt > runs.json; then
               echo "::warning::cannot list runs yet"
               sleep 60
               continue
@@ -41,6 +43,18 @@ jobs:
             if [ "$(jq '[.[] | select(.conclusion == "success")] | length' runs.json)" != '0' ]; then
               echo "::notice::a hosted kernel build has already succeeded"
               exit 0
+            fi
+            FAILED=$(jq -r '[.[] | select(.conclusion == "failure")] | sort_by(.createdAt) | last | .databaseId' runs.json)
+            if [ -n "$FAILED" ] && [ "$FAILED" != 'null' ] && [ "$FAILED" != "$digested" ]; then
+              digested="$FAILED"
+              echo "::notice::digesting failed run $FAILED"
+              gh run view "$FAILED" --repo "$REPO" --json jobs \
+                --jq '.jobs[] | .name as $j | .steps[] | select(.conclusion == "failure") | "::error::job \($j) failed at step: \(.name)"' \
+                || echo '::warning::cannot read the job steps'
+              gh run view "$FAILED" --repo "$REPO" --log > f.log 2>&1 || echo '::warning::cannot read the job log'
+              grep -aE 'Error|error:|FAILED|Traceback|undefined method|No such file' f.log \
+                | tail -n 8 \
+                | while IFS= read -r line; do echo "::error::$(printf '%s' "$line" | cut -c1-300)"; done
             fi
             if [ "$(jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length' runs.json)" != '0' ]; then
               echo "::notice::attempt $attempt: a build run is active, waiting"
