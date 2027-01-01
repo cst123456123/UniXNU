@@ -2,7 +2,7 @@ name: macOS build log digest
 
 # Job logs need a signed-in viewer, but annotations do not. This workflow pulls the log
 # of the newest failed run in this repository and republishes the failing job, step and
-# the tail of that step's log as annotations of its own run.
+# the error lines of that step as annotations of its own run.
 
 on:
   push:
@@ -31,14 +31,16 @@ jobs:
             echo '::notice::no failed run found'
             exit 0
           fi
-          echo "inspecting run $RUN_ID"
-          gh run view "$RUN_ID" --repo "$repo" --json workflowName,displayTitle,createdAt,conclusion \
-            --jq '"::notice::" + .workflowName + " " + (.createdAt|tostring) + " " + .conclusion' || true
+          gh run view "$RUN_ID" --repo "$repo" --json workflowName,createdAt \
+            --jq '"::notice::" + .workflowName + " " + (.createdAt|tostring)' || true
           gh run view "$RUN_ID" --repo "$repo" --json jobs \
             --jq '.jobs[] | .name as $job | .steps[] | select(.conclusion == "failure") | "::notice::job \($job) failed at step: \(.name)"' || true
           gh run view "$RUN_ID" --repo "$repo" --log-failed > failed.log 2>&1 || true
           wc -l failed.log
-          tail -n 45 failed.log \
-            | while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | cut -c1-340)"
-              done
+          {
+            grep -aE '##\[error\]|::error::' failed.log | tail -n 6
+            echo '-- tail --'
+            tail -n 4 failed.log
+          } | sed -e 's/\x1b\[[0-9;]*m//g' | while IFS= read -r line; do
+            echo "::error::$(printf '%s' "$line" | cut -c1-300)"
+          done
