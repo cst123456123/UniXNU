@@ -1,0 +1,30 @@
+name: trigger macOS build
+
+# 辅助工作流：推送时用 GITHUB_TOKEN 触发官方 macOS build 工作流，
+# 免去在网页里逐项填写 workflow_dispatch 输入。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dispatch macOS build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run macos.yml \
+            --repo "$REPO" \
+            -f device_repository=UniXNU/UniXNU-sheng \
+            -f device_ref=main \
+            -f defconfig=sheng_macos_defconfig \
+            -f steps=kernel \
+            -f xcode=26.6 \
+            -f os=macos-27
