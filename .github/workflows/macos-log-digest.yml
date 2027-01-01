@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Dig out the newest failure
         run: |
-          set -uo pipefail
+          set -u
           repo="${{ github.repository }}"
           say() { echo "::$1::$(printf '%s' "$2" | sed -e 's/\x1b\[[0-9;]*m//g' | cut -c1-400)"; }
           RUN_ID=$(gh run list --repo "$repo" --limit 40 \
@@ -42,10 +42,8 @@ jobs:
           gh run view "$RUN_ID" --repo "$repo" --log > failed.log 2>&1 || echo '::warning::cannot read the job log'
           STEPNAME="${STEP:-Check the inputs}"
           grep -a -- "$STEPNAME" failed.log > step.log 2>/dev/null || true
-          echo "::notice::step lines: $(wc -l < step.log 2>/dev/null)"
-          grep -aE '^(ERROR|FAIL): |^[A-Za-z_.]*(Error|Exception): ' step.log 2>/dev/null \
-            | tail -n 4 | while IFS= read -r line; do say error "$line"; done
-          grep -aE 'AssertionError|TimeoutExpired|Error: ' step.log 2>/dev/null \
-            | tail -n 2 | while IFS= read -r line; do say error "$line"; done
-          tail -n 4 step.log 2>/dev/null | while IFS= read -r line; do say error "$line"; done
+          sed -E 's/^[^\t]*\t[^\t]*\t[0-9TZ:.+-]+ ?//' step.log > clean.log 2>/dev/null || true
+          echo "::notice::step lines: $(wc -l < step.log 2>/dev/null) clean lines: $(wc -l < clean.log 2>/dev/null)"
+          grep -aE '^(ERROR|FAIL): |^[A-Za-z_.]*Error' clean.log 2>/dev/null | tail -n 6 | { while IFS= read -r line; do say error "$line"; done; } || true
+          tail -n 4 clean.log 2>/dev/null | { while IFS= read -r line; do say error "$line"; done; } || true
           exit 0
