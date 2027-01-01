@@ -1,0 +1,54 @@
+name: patch and build
+
+# The GitHub-hosted macos-26 image brings Python 3.13, whose bundled liblzma rejects
+# the synthetic LZMA firmware volume that scripts/unixnu/test_boot_template.py builds:
+# `unixnu.util.Error: invalid compressed firmware volume: Corrupt input data`. That
+# aborts the "Check the inputs" step before anything is installed. Pin the runner to
+# Python 3.12 and dispatch the macOS build.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: patch-and-build
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the runner Python
+        run: |
+          set -euo pipefail
+          file=.github/workflows/macos.yml
+          if grep -q 'python-version: "3.13"' "$file"; then
+            sed -i 's/python-version: "3\.13"/python-version: "3.12"/' "$file"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'ci: pin the hosted macOS runner to Python 3.12 (3.13 liblzma rejects the test firmware volume)' -- "$file"
+            git push
+            echo 'PATCHED=1' >> "$GITHUB_ENV"
+          else
+            echo 'the workflow is already pinned'
+          fi
+      - name: Dispatch the macOS build
+        run: |
+          set -euo pipefail
+          if [ "${PATCHED:-0}" = '1' ]; then sleep 20; fi
+          gh workflow run macos.yml --repo "${{ github.repository }}" --ref main \
+            -f device_repository=UniXNU/UniXNU-sheng \
+            -f device_ref=main \
+            -f defconfig=sheng_macos_defconfig \
+            -f steps=kernel \
+            -f xcode=26.6 \
+            -f os=macos-27
